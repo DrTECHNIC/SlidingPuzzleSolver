@@ -8,6 +8,7 @@ import random
 from typing import List, Tuple
 from .puzzle_state import PuzzleState
 from .puzzle_solver import PuzzleSolver
+from .board_validator import BoardValidator
 from utils.constants import DIRECTIONS, EMPTY_TILE
 
 
@@ -31,6 +32,9 @@ class PuzzleGenerator:
         Returns:
             Random solvable puzzle configuration / Случайная решаемая конфигурация головоломки
         """
+        if type(num_moves) is not int or num_moves < 0:
+            raise ValueError("Number of moves must be a non-negative integer")
+
         # Start from the solved state / Начинаем с решенного состояния
         current_state = PuzzleState(PuzzleSolver.create_goal_board(rows, cols))
 
@@ -154,10 +158,4 @@ class PuzzleGenerator:
         Returns:
             True if puzzle is solvable / True если головоломка решаема
         """
-        # For now, all randomly generated puzzles are solvable
-        # For M×N puzzles, we need a more complex check, but since we generate
-        # from solved state, they are always solvable
-        # Пока все случайно сгенерированные головоломки решаемы
-        # Для головоломок M×N нужна более сложная проверка, но так как мы генерируем
-        # из решенного состояния, они всегда решаемы
-        return True
+        return BoardValidator.is_solvable(board, rows, cols)

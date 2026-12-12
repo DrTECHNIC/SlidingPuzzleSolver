@@ -5,12 +5,24 @@ Board validation utilities for sliding puzzle.
 """
 
 from typing import List, Set
-from utils.constants import EMPTY_TILE
+from utils.constants import EMPTY_TILE, MIN_PUZZLE_SIZE, MAX_PUZZLE_SIZE
 
 
 class BoardValidator:
     """Validates puzzle board configurations."""
     """Валидирует конфигурации доски головоломки."""
+
+    @staticmethod
+    def validate_dimensions(rows: int, cols: int) -> None:
+        """Validate the supported puzzle dimensions."""
+        if type(rows) is not int or type(cols) is not int:
+            raise ValueError("Puzzle dimensions must be integers")
+        if not (MIN_PUZZLE_SIZE <= rows <= MAX_PUZZLE_SIZE and
+                MIN_PUZZLE_SIZE <= cols <= MAX_PUZZLE_SIZE):
+            raise ValueError(
+                f"Puzzle dimensions must be between "
+                f"{MIN_PUZZLE_SIZE} and {MAX_PUZZLE_SIZE}"
+            )
 
     @staticmethod
     def validate_board(board: List[List[int]], rows: int, cols: int) -> None:
@@ -31,11 +43,17 @@ class BoardValidator:
             ValueError: If the board configuration is invalid
                         Если конфигурация доски невалидна
         """
+        BoardValidator.validate_dimensions(rows, cols)
+        if not isinstance(board, (list, tuple)):
+            raise ValueError("Board must be a sequence of rows")
+
         # Check dimensions / Проверяем размерности
         if len(board) != rows:
             raise ValueError(f"Expected {rows} rows, got {len(board)}")
 
         for i, row in enumerate(board):
+            if not isinstance(row, (list, tuple)):
+                raise ValueError(f"Row {i} must be a sequence of tiles")
             if len(row) != cols:
                 raise ValueError(f"Row {i}: expected {cols} columns, got {len(row)}")
 
@@ -47,6 +65,8 @@ class BoardValidator:
         for i in range(rows):
             for j in range(cols):
                 num = board[i][j]
+                if type(num) is not int:
+                    raise ValueError(f"Tile at position ({i}, {j}) must be an integer")
                 if num not in expected_numbers:
                     raise ValueError(
                         f"Number {num} at position ({i}, {j}) is outside "
@@ -68,3 +88,17 @@ class BoardValidator:
         if len(numbers) != rows * cols:
             missing = expected_numbers - numbers
             raise ValueError(f"Missing numbers: {missing}")
+
+    @staticmethod
+    def is_solvable(board: List[List[int]], rows: int, cols: int) -> bool:
+        """Check reachability of the standard goal with the blank at bottom right."""
+        BoardValidator.validate_board(board, rows, cols)
+        tiles = [tile for row in board for tile in row]
+        numbered_tiles = [tile for tile in tiles if tile != EMPTY_TILE]
+        inversions = sum(left > right for i, left in enumerate(numbered_tiles)
+                         for right in numbered_tiles[i + 1:])
+        if cols % 2:
+            return inversions % 2 == 0
+
+        blank_row_from_bottom = rows - tiles.index(EMPTY_TILE) // cols
+        return (inversions + blank_row_from_bottom) % 2 == 1

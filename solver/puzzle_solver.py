@@ -5,9 +5,14 @@ A* algorithm implementation for solving sliding puzzles.
 """
 
 import heapq
-from typing import List, Tuple, Optional, Dict, Set
+from itertools import count
+from typing import List, Tuple, Optional, Dict
 from .puzzle_state import PuzzleState
+from .board_validator import BoardValidator
 from utils.constants import DIRECTIONS, EMPTY_TILE
+
+
+_BoardKey = Tuple[Tuple[int, ...], ...]
 
 
 class PuzzleSolver:
@@ -137,6 +142,7 @@ class PuzzleSolver:
         Returns:
             Goal board configuration / Целевая конфигурация доски
         """
+        BoardValidator.validate_dimensions(rows, cols)
         goal_board = []
         num = 1
         for i in range(rows):
@@ -165,63 +171,53 @@ class PuzzleSolver:
         Returns:
             List of moves to solve the puzzle, or None if no solution exists
             Список ходов для решения головоломки или None, если решения нет
+
+        Raises:
+            ValueError: If the board configuration is invalid
+                        Если конфигурация доски невалидна
         """
-        goal_board = PuzzleSolver.create_goal_board(rows, cols)
-        start_state = PuzzleState(initial_board)
-        goal_state = PuzzleState(goal_board)
+        if not BoardValidator.is_solvable(initial_board, rows, cols):
+            return None
 
-        # Check if already solved / Проверяем, не решена ли уже головоломка
-        if start_state == goal_state:
-            return []
-
-        # Initialize A* algorithm data structures
-        # Инициализируем структуры данных алгоритма A*
-        open_set = []
-        heapq.heappush(open_set, (0, start_state))
-        g_score: Dict[PuzzleState, int] = {start_state: 0}
-        f_score: Dict[PuzzleState, int] = {
-            start_state: PuzzleSolver.manhattan_distance(start_state, rows, cols)
-        }
-        open_set_hash: Set[PuzzleState] = {start_state}
+        start_state = PuzzleState([list(row) for row in initial_board])
+        goal_key = tuple(tuple(row) for row in PuzzleSolver.create_goal_board(rows, cols))
+        start_key = tuple(tuple(row) for row in start_state.board)
+        sequence = count()
+        open_set = [(PuzzleSolver.manhattan_distance(start_state, rows, cols),
+                     next(sequence), 0, start_state)]
+        g_score: Dict[_BoardKey, int] = {start_key: 0}
+        came_from: Dict[_BoardKey, Tuple[_BoardKey, str]] = {}
 
         while open_set:
-            _, current = heapq.heappop(open_set)
-            open_set_hash.remove(current)
+            _, _, cost, current = heapq.heappop(open_set)
+            current_key = tuple(tuple(row) for row in current.board)
+            # Ignore superseded queue entries / Пропускаем устаревшие записи очереди.
+            if cost != g_score[current_key]:
+                continue
 
-            if current == goal_state:
-                return PuzzleSolver._reconstruct_path(current)
+            if current_key == goal_key:
+                return PuzzleSolver._reconstruct_path(current_key, came_from)
 
             for neighbor in PuzzleSolver.get_neighbors(current, rows, cols):
-                tentative_g_score = g_score[current] + 1
+                neighbor_key = tuple(tuple(row) for row in neighbor.board)
+                tentative_cost = cost + 1
+                if neighbor_key in g_score and tentative_cost >= g_score[neighbor_key]:
+                    continue
 
-                if neighbor not in g_score or tentative_g_score < g_score[neighbor]:
-                    g_score[neighbor] = tentative_g_score
-                    f_score[neighbor] = (
-                        tentative_g_score +
-                        PuzzleSolver.manhattan_distance(neighbor, rows, cols)
-                    )
-                    if neighbor not in open_set_hash:
-                        heapq.heappush(open_set, (f_score[neighbor], neighbor))
-                        open_set_hash.add(neighbor)
+                g_score[neighbor_key] = tentative_cost
+                came_from[neighbor_key] = (current_key, neighbor.move)
+                priority = tentative_cost + PuzzleSolver.manhattan_distance(neighbor, rows, cols)
+                heapq.heappush(open_set, (priority, next(sequence), tentative_cost, neighbor))
 
-        return None  # No solution found / Решение не найдено
+        return None
 
     @staticmethod
-    def _reconstruct_path(goal_state: PuzzleState) -> List[str]:
-        """
-        Reconstruct the solution path from goal to start.
-
-        Восстанавливает путь решения от цели к началу.
-
-        Args:
-            goal_state: The solved puzzle state / Решенное состояние головоломки
-
-        Returns:
-            List of moves in correct order / Список ходов в правильном порядке
-        """
+    def _reconstruct_path(goal_key: _BoardKey,
+                          came_from: Dict[_BoardKey, Tuple[_BoardKey, str]]) -> List[str]:
+        """Reconstruct the path using the latest predecessor of each state."""
         path = []
-        current = goal_state
-        while current.parent:
-            path.append(current.move)
-            current = current.parent
-        return path[::-1]  # Reverse to get moves from start to goal / Переворачиваем чтобы получить ходы от начала к цели
+        current_key = goal_key
+        while current_key in came_from:
+            current_key, move = came_from[current_key]
+            path.append(move)
+        return path[::-1]

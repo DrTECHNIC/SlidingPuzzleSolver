@@ -6,13 +6,13 @@ Graphical user interface for the sliding puzzle solver.
 
 import tkinter as tk
 from tkinter import ttk, messagebox
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from solver.puzzle_state import PuzzleState
 from solver.puzzle_solver import PuzzleSolver
 from solver.board_validator import BoardValidator
 from solver.puzzle_generator import PuzzleGenerator
-from utils.constants import APP_TITLE, MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, EMPTY_TILE, DEFAULT_RANDOM_MOVES
+from utils.constants import APP_TITLE, MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, EMPTY_TILE, DEFAULT_RANDOM_MOVES, MIN_PUZZLE_SIZE, MAX_PUZZLE_SIZE
 
 
 class PuzzleGUI:
@@ -46,8 +46,8 @@ class PuzzleGUI:
         self.root.minsize(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT)
 
         # Application variables / Переменные приложения
-        self.rows = tk.IntVar(value=3)
-        self.cols = tk.IntVar(value=3)
+        self.rows = tk.StringVar(value="3")
+        self.cols = tk.StringVar(value="3")
         self.show_intermediate = tk.BooleanVar(value=True)
         self.entries: List[List[ttk.Entry]] = []
         self.solution_text: Optional[tk.Text] = None
@@ -80,14 +80,14 @@ class PuzzleGUI:
 
         ttk.Label(size_frame, text="Rows (M):").grid(row=0, column=0, padx=5, pady=5)
         rows_spinbox = ttk.Spinbox(
-            size_frame, from_=2, to=10, textvariable=self.rows,
+            size_frame, from_=MIN_PUZZLE_SIZE, to=MAX_PUZZLE_SIZE, textvariable=self.rows,
             width=5, justify='center'
         )
         rows_spinbox.grid(row=0, column=1, padx=5, pady=5)
 
         ttk.Label(size_frame, text="Columns (N):").grid(row=0, column=2, padx=5, pady=5)
         cols_spinbox = ttk.Spinbox(
-            size_frame, from_=2, to=10, textvariable=self.cols,
+            size_frame, from_=MIN_PUZZLE_SIZE, to=MAX_PUZZLE_SIZE, textvariable=self.cols,
             width=5, justify='center'
         )
         cols_spinbox.grid(row=0, column=3, padx=5, pady=5)
@@ -107,9 +107,20 @@ class PuzzleGUI:
         main_frame.columnconfigure(0, weight=1)
         main_frame.rowconfigure(1, weight=1)
 
+    def _get_dimensions(self) -> Tuple[int, int]:
+        rows, cols = int(self.rows.get()), int(self.cols.get())
+        BoardValidator.validate_dimensions(rows, cols)
+        return rows, cols
+
     def _create_puzzle_board(self) -> None:
         """Create the puzzle board input interface."""
         """Создает интерфейс ввода доски головоломки."""
+        try:
+            self._get_dimensions()
+        except (ValueError, tk.TclError) as e:
+            messagebox.showerror("Input Error", f"Invalid puzzle dimensions:\n{e}")
+            return
+
         self._clear_window()
 
         main_frame = ttk.Frame(self.root, padding="10")
@@ -140,7 +151,7 @@ class PuzzleGUI:
     def _create_input_grid(self, parent: ttk.Frame) -> None:
         """Create the grid of input fields for puzzle configuration."""
         """Создает сетку полей ввода для конфигурации головоломки."""
-        rows, cols = self.rows.get(), self.cols.get()
+        rows, cols = self._get_dimensions()
         self.entries = []
 
         for i in range(rows):
@@ -223,7 +234,7 @@ class PuzzleGUI:
     def _clear_board(self) -> None:
         """Clear all input fields in the puzzle board."""
         """Очищает все поля ввода на доске головоломки."""
-        rows, cols = self.rows.get(), self.cols.get()
+        rows, cols = self._get_dimensions()
         for i in range(rows):
             for j in range(cols):
                 self.entries[i][j].delete(0, tk.END)
@@ -232,7 +243,7 @@ class PuzzleGUI:
         """Generate a random solvable puzzle configuration."""
         """Генерирует случайную решаемую конфигурацию головоломки."""
         try:
-            rows, cols = self.rows.get(), self.cols.get()
+            rows, cols = self._get_dimensions()
 
             # Show generating message / Показываем сообщение о генерации
             if self.solution_text:
@@ -260,7 +271,7 @@ class PuzzleGUI:
     def _fill_board(self, board: List[List[int]]) -> None:
         """Fill the input fields with the given board."""
         """Заполняет поля ввода данной доской."""
-        rows, cols = self.rows.get(), self.cols.get()
+        rows, cols = self._get_dimensions()
         for i in range(rows):
             for j in range(cols):
                 self.entries[i][j].delete(0, tk.END)
@@ -271,7 +282,7 @@ class PuzzleGUI:
         """Решает головоломку и отображает решение."""
         try:
             board = self._read_board()
-            BoardValidator.validate_board(board, self.rows.get(), self.cols.get())
+            BoardValidator.validate_board(board, *self._get_dimensions())
             self._display_solution(board)
 
         except ValueError as e:
@@ -282,10 +293,11 @@ class PuzzleGUI:
     def _read_board(self) -> List[List[int]]:
         """Read the puzzle configuration from input fields."""
         """Читает конфигурацию головоломки из полей ввода."""
+        rows, cols = self._get_dimensions()
         board = []
-        for i in range(self.rows.get()):
+        for i in range(rows):
             row = []
-            for j in range(self.cols.get()):
+            for j in range(cols):
                 value = self.entries[i][j].get().strip()
                 row.append(EMPTY_TILE if value == "" else int(value))
             board.append(row)
@@ -304,7 +316,7 @@ class PuzzleGUI:
         self.root.update()
 
         # Solve the puzzle / Решаем головоломку
-        solution = PuzzleSolver.solve(board, self.rows.get(), self.cols.get())
+        solution = PuzzleSolver.solve(board, *self._get_dimensions())
 
         if solution is None:
             self.solution_text.insert(tk.END, "No solution found!\n")
@@ -328,7 +340,7 @@ class PuzzleGUI:
 
             # Apply the move / Применяем ход
             neighbors = PuzzleSolver.get_neighbors(
-                current_state, self.rows.get(), self.cols.get()
+                current_state, *self._get_dimensions()
             )
             for neighbor in neighbors:
                 if neighbor.move == move:
