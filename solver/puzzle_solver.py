@@ -6,7 +6,8 @@ from time import monotonic
 from typing import List, Tuple, Optional, Dict
 
 from .board import (Board, flatten, goal_tiles, manhattan_distance, neighbor_table,
-                    swap_tiles, tile_distance, to_matrix)
+                    swap_tiles, to_matrix)
+from .heuristics import estimate, estimate_after_move
 from .puzzle_state import PuzzleState
 from .board_validator import BoardValidator
 from .search_result import SearchLimitExceeded, validate_limits
@@ -15,7 +16,7 @@ from utils.constants import (EMPTY_TILE, SEARCH_TIMEOUT_SECONDS,
 
 
 class PuzzleSolver:
-    """Find an optimal solution using A* with the Manhattan heuristic."""
+    """Find an optimal solution using A* with Manhattan distance and linear conflicts."""
 
     @staticmethod
     def manhattan_distance(state: PuzzleState, rows: int, cols: int) -> int:
@@ -56,7 +57,7 @@ class PuzzleSolver:
         goal = goal_tiles(rows, cols)
         neighbors = neighbor_table(rows, cols)
         sequence = count()
-        open_set = [(manhattan_distance(start, cols), next(sequence), 0,
+        open_set = [(estimate(start, rows, cols), next(sequence), 0,
                      start, start.index(EMPTY_TILE))]
         g_score: Dict[Board, int] = {start: 0}
         came_from: Dict[Board, Tuple[Board, str]] = {}
@@ -84,10 +85,8 @@ class PuzzleSolver:
                 enqueued += 1
                 g_score[neighbor] = tentative_cost
                 came_from[neighbor] = (current, move)
-                # Only the tile swapped with the blank changes its Manhattan distance.
-                tile = current[destination]
-                heuristic = (priority - cost - tile_distance(tile, destination, cols)
-                             + tile_distance(tile, blank, cols))
+                heuristic = estimate_after_move(current, neighbor, blank, destination,
+                                                cols, priority - cost)
                 heapq.heappush(open_set, (tentative_cost + heuristic, next(sequence),
                                          tentative_cost, neighbor, destination))
         return None

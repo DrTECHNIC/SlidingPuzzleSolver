@@ -123,8 +123,8 @@ class SearchResponseTests(unittest.TestCase):
     def test_optimal_and_constructive_results(self):
         self.assertEqual(solve_puzzle([[1, 2], [0, 3]], 2, 2),
                          SearchResponse(SearchStatus.SOLVED, ['right']))
-        board = PuzzleSolver.create_goal_board(3, 5)
-        result = solve_puzzle(board, 3, 5)
+        board = PuzzleSolver.create_goal_board(4, 5)
+        result = solve_puzzle(board, 4, 5)
         self.assertIs(result.status, SearchStatus.SOLVED)
         self.assertEqual(result.moves, [])
         self.assertIn('optimality not guaranteed', result.detail)

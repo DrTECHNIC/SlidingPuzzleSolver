@@ -94,6 +94,16 @@ class GuiSearchTests(unittest.TestCase):
         self.assertIn("optimality not guaranteed", self.app.solution_text.get("1.0", "end"))
         self.assertEqual(str(self.app.solution_text["state"]), "disabled")
 
+    def test_medium_board_uses_exact_search(self):
+        self.app.rows.set("2")
+        self.app.cols.set("5")
+        self.app._create_puzzle_board()
+        self.app._fill_board([[1, 2, 3, 4, 5], [6, 7, 8, 0, 9]])
+        self.app._solve_puzzle()
+        self._wait_for_result()
+        self.assertIn("IDA* solution; optimal.", self.app.solution_text.get("1.0", "end"))
+        self.assertIn("Solution found in 1 moves", self.app.solution_text.get("1.0", "end"))
+
     def test_window_close_stops_search(self):
         before = {p.pid for p in mp.active_children()}
         self.app._fill_board([[1, 2], [0, 3]])

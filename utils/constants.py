@@ -35,3 +35,8 @@ SEARCH_POLL_INTERVAL_MS = 50
 
 # Use exact search on small boards / Точный поиск на малых полях
 MAX_OPTIMAL_TILES = 9
+
+# Medium boards: try IDA* before constructive search / Точный поиск на средних полях
+MAX_IDA_TILES = 16
+IDA_TIME_FRACTION = 1 / 3
+IDA_MAX_SECONDS = 5.0
