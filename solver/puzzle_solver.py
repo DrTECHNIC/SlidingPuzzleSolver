@@ -6,13 +6,20 @@ A* algorithm implementation for solving sliding puzzles.
 
 import heapq
 from itertools import count
+from math import isfinite
+from time import monotonic
 from typing import List, Tuple, Optional, Dict
 from .puzzle_state import PuzzleState
 from .board_validator import BoardValidator
-from utils.constants import DIRECTIONS, EMPTY_TILE
+from utils.constants import (DIRECTIONS, EMPTY_TILE, SEARCH_TIMEOUT_SECONDS,
+                             MAX_EXPANDED_STATES, MAX_ENQUEUED_STATES)
 
 
 _BoardKey = Tuple[Tuple[int, ...], ...]
+
+
+class SearchLimitExceeded(RuntimeError):
+    """The search stopped before proving or finding a solution."""
 
 
 class PuzzleSolver:
@@ -157,7 +164,10 @@ class PuzzleSolver:
         return goal_board
 
     @staticmethod
-    def solve(initial_board: List[List[int]], rows: int, cols: int) -> Optional[List[str]]:
+    def solve(initial_board: List[List[int]], rows: int, cols: int, *,
+              timeout: float = SEARCH_TIMEOUT_SECONDS,
+              max_expanded: int = MAX_EXPANDED_STATES,
+              max_enqueued: int = MAX_ENQUEUED_STATES) -> Optional[List[str]]:
         """
         Solve the sliding puzzle using A* search algorithm.
 
@@ -170,12 +180,24 @@ class PuzzleSolver:
 
         Returns:
             List of moves to solve the puzzle, or None if no solution exists
-            Список ходов для решения головоломки или None, если решения нет
+            Список ходов для решения головоломки или None, если решения нет.
+
+        Search limits:
+            timeout: Maximum search time in seconds.
+            max_expanded: Maximum number of expanded states.
+            max_enqueued: Maximum total number of inserted queue entries, including stale entries.
 
         Raises:
-            ValueError: If the board configuration is invalid
-                        Если конфигурация доски невалидна
+            ValueError: If the board or limits are invalid.
+            SearchLimitExceeded: If a search limit is reached before a result is found.
         """
+        if (type(timeout) not in (int, float) or not 0 < timeout or
+                not isfinite(timeout)):
+            raise ValueError("Search timeout must be positive and finite")
+        if (type(max_expanded) is not int or max_expanded < 1 or
+                type(max_enqueued) is not int or max_enqueued < 1):
+            raise ValueError("Search state limits must be positive integers")
+        deadline = monotonic() + timeout
         if not BoardValidator.is_solvable(initial_board, rows, cols):
             return None
 
@@ -188,7 +210,11 @@ class PuzzleSolver:
         g_score: Dict[_BoardKey, int] = {start_key: 0}
         came_from: Dict[_BoardKey, Tuple[_BoardKey, str]] = {}
 
+        expanded = 0
+        enqueued = 1
         while open_set:
+            if monotonic() >= deadline:
+                raise SearchLimitExceeded("Time limit reached.")
             _, _, cost, current = heapq.heappop(open_set)
             current_key = tuple(tuple(row) for row in current.board)
             # Ignore superseded queue entries / Пропускаем устаревшие записи очереди.
@@ -198,12 +224,19 @@ class PuzzleSolver:
             if current_key == goal_key:
                 return PuzzleSolver._reconstruct_path(current_key, came_from)
 
+            if expanded >= max_expanded:
+                raise SearchLimitExceeded("Expansion limit reached.")
+            expanded += 1
             for neighbor in PuzzleSolver.get_neighbors(current, rows, cols):
                 neighbor_key = tuple(tuple(row) for row in neighbor.board)
                 tentative_cost = cost + 1
                 if neighbor_key in g_score and tentative_cost >= g_score[neighbor_key]:
                     continue
 
+                # Count every insertion, including entries later superseded by a shorter path.
+                if enqueued >= max_enqueued:
+                    raise SearchLimitExceeded("Queue insertion limit reached.")
+                enqueued += 1
                 g_score[neighbor_key] = tentative_cost
                 came_from[neighbor_key] = (current_key, neighbor.move)
                 priority = tentative_cost + PuzzleSolver.manhattan_distance(neighbor, rows, cols)

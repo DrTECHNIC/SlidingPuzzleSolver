@@ -8,11 +8,15 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from typing import List, Optional, Tuple
 
-from solver.puzzle_state import PuzzleState
 from solver.puzzle_solver import PuzzleSolver
 from solver.board_validator import BoardValidator
 from solver.puzzle_generator import PuzzleGenerator
-from utils.constants import APP_TITLE, MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT, EMPTY_TILE, DEFAULT_RANDOM_MOVES, MIN_PUZZLE_SIZE, MAX_PUZZLE_SIZE
+from .search_worker import SearchWorker, SearchResponse
+from utils.constants import (APP_TITLE, MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT,
+                             EMPTY_TILE, DEFAULT_RANDOM_MOVES, MIN_PUZZLE_SIZE,
+                             MAX_PUZZLE_SIZE, SEARCH_TIMEOUT_SECONDS,
+                             MAX_EXPANDED_STATES, MAX_ENQUEUED_STATES,
+                             SEARCH_POLL_INTERVAL_MS, DIRECTIONS)
 
 
 class PuzzleGUI:
@@ -51,6 +55,11 @@ class PuzzleGUI:
         self.show_intermediate = tk.BooleanVar(value=True)
         self.entries: List[List[ttk.Entry]] = []
         self.solution_text: Optional[tk.Text] = None
+        self._worker: Optional[SearchWorker] = None
+        self._search_board: Optional[List[List[int]]] = None
+        self._poll_id: Optional[str] = None
+        self._search_controls = []
+        self.root.protocol("WM_DELETE_WINDOW", self._close)
 
         self._setup_styles()
         self._show_size_selection()
@@ -168,26 +177,28 @@ class PuzzleGUI:
             parent.rowconfigure(i, weight=1)
 
     def _create_controls(self, parent: ttk.Frame) -> None:
-        """Create control buttons and options."""
-        """Создает кнопки управления и опции."""
-        # Options / Опции
-        ttk.Checkbutton(
+        """Create control buttons and the search status indicator."""
+        intermediate = ttk.Checkbutton(
             parent, text="Show intermediate states", variable=self.show_intermediate
-        ).grid(row=0, column=0, columnspan=3, pady=5)
+        )
+        intermediate.grid(row=0, column=0, columnspan=3, pady=5)
 
-        # Buttons / Кнопки
         solve_btn = ttk.Button(parent, text="Solve Puzzle", command=self._solve_puzzle)
         solve_btn.grid(row=1, column=0, padx=5, pady=5)
-
         resize_btn = ttk.Button(parent, text="Change Size", command=self._show_size_selection)
         resize_btn.grid(row=1, column=1, padx=5, pady=5)
-
         clear_btn = ttk.Button(parent, text="Clear Board", command=self._clear_board)
         clear_btn.grid(row=1, column=2, padx=5, pady=5)
-
-        # Add button to generate random puzzle / Добавляем кнопку для генерации случайной головоломки
         generate_btn = ttk.Button(parent, text="Generate Random", command=self._generate_random_puzzle)
         generate_btn.grid(row=2, column=0, columnspan=3, padx=5, pady=5)
+        self._search_controls = [intermediate, solve_btn, resize_btn, clear_btn, generate_btn]
+        self._cancel_btn = ttk.Button(parent, text="Cancel Search", command=self._cancel_search,
+                                      state="disabled")
+        self._cancel_btn.grid(row=3, column=0, columnspan=3, pady=5)
+        self._progress = ttk.Progressbar(parent, mode="indeterminate")
+        self._progress.grid(row=4, column=0, columnspan=3, sticky="ew", padx=5)
+        self._search_status = ttk.Label(parent, text="Ready")
+        self._search_status.grid(row=5, column=0, columnspan=3, pady=5)
 
     def _create_solution_display(self, parent: ttk.Frame) -> None:
         """Create the solution text display area."""
@@ -198,7 +209,7 @@ class PuzzleGUI:
 
         self.solution_text = tk.Text(
             text_frame, width=45, height=25, wrap=tk.WORD,
-            font=('Consolas', 9), bg='#f8f9fa'
+            font=('Consolas', 9), bg='#f8f9fa', state=tk.DISABLED
         )
 
         scrollbar = ttk.Scrollbar(
@@ -213,6 +224,17 @@ class PuzzleGUI:
         parent.rowconfigure(0, weight=1)
         text_frame.columnconfigure(0, weight=1)
         text_frame.rowconfigure(0, weight=1)
+
+    def _write_solution(self, text: str, *, clear: bool = False) -> None:
+        if self.solution_text is None:
+            return
+        self.solution_text.configure(state=tk.NORMAL)
+        try:
+            if clear:
+                self.solution_text.delete(1.0, tk.END)
+            self.solution_text.insert(tk.END, text)
+        finally:
+            self.solution_text.configure(state=tk.DISABLED)
 
     def _configure_grid_weights(self, main_frame: ttk.Frame, solution_frame: ttk.Frame) -> None:
         """Configure grid weights for responsive layout."""
@@ -247,9 +269,7 @@ class PuzzleGUI:
 
             # Show generating message / Показываем сообщение о генерации
             if self.solution_text:
-                self.solution_text.delete(1.0, tk.END)
-                self.solution_text.insert(tk.END, "Generating random puzzle...\n")
-                self.root.update()
+                self._write_solution("Generating random puzzle...\n", clear=True)
 
             # Generate random puzzle / Генерируем случайную головоломку
             random_board = PuzzleGenerator.generate_solvable_puzzle(
@@ -261,9 +281,8 @@ class PuzzleGUI:
 
             # Show success message / Показываем сообщение об успехе
             if self.solution_text:
-                self.solution_text.delete(1.0, tk.END)
-                self.solution_text.insert(tk.END, "Random puzzle generated successfully!\n")
-                self.solution_text.insert(tk.END, "Click 'Solve Puzzle' to find the solution.\n")
+                self._write_solution("Random puzzle generated successfully!\n"
+                                     "Click 'Solve Puzzle' to find the solution.\n", clear=True)
 
         except Exception as e:
             messagebox.showerror("Generation Error", f"Failed to generate puzzle:\n{e}")
@@ -278,17 +297,29 @@ class PuzzleGUI:
                 self.entries[i][j].insert(0, str(board[i][j]))
 
     def _solve_puzzle(self) -> None:
-        """Solve the puzzle and display the solution."""
-        """Решает головоломку и отображает решение."""
+        """Validate input and start a single background search."""
+        if self._worker is not None:
+            return
         try:
             board = self._read_board()
-            BoardValidator.validate_board(board, *self._get_dimensions())
-            self._display_solution(board)
+            rows, cols = self._get_dimensions()
+            BoardValidator.validate_board(board, rows, cols)
+        except (ValueError, tk.TclError) as exc:
+            messagebox.showerror("Input Error", f"Invalid puzzle configuration:\n{exc}")
+            return
 
-        except ValueError as e:
-            messagebox.showerror("Input Error", f"Invalid puzzle configuration:\n{e}")
-        except Exception as e:
-            messagebox.showerror("Error", f"An unexpected error occurred:\n{e}")
+        try:
+            self._worker = SearchWorker(board, rows, cols, timeout=SEARCH_TIMEOUT_SECONDS,
+                                        max_expanded=MAX_EXPANDED_STATES,
+                                        max_enqueued=MAX_ENQUEUED_STATES)
+        except (OSError, RuntimeError, ValueError) as exc:
+            messagebox.showerror("Search Error", f"Could not start search:\n{exc}")
+            return
+        self._search_board = board
+        self._write_solution("Initial state:\n" + self._format_board(board) +
+                             "\nSolving...\n", clear=True)
+        self._set_search_busy(True)
+        self._poll_id = self.root.after(SEARCH_POLL_INTERVAL_MS, self._poll_search)
 
     def _read_board(self) -> List[List[int]]:
         """Read the puzzle configuration from input fields."""
@@ -303,64 +334,96 @@ class PuzzleGUI:
             board.append(row)
         return board
 
-    def _display_solution(self, board: List[List[int]]) -> None:
-        """Solve and display the puzzle solution."""
-        """Решает и отображает решение головоломки."""
-        if self.solution_text is None:
+    def _set_search_busy(self, busy: bool) -> None:
+        state = "disabled" if busy else "normal"
+        for control in self._search_controls:
+            control.configure(state=state)
+        for row in self.entries:
+            for entry in row:
+                entry.configure(state=state)
+        self._cancel_btn.configure(state="normal" if busy else "disabled")
+        if busy:
+            self._progress.start(50)
+            self._search_status.configure(text="Searching...")
+        else:
+            self._progress.stop()
+            self._search_status.configure(text="Ready")
+
+    def _poll_search(self) -> None:
+        self._poll_id = None
+        if self._worker is None:
             return
-
-        self.solution_text.delete(1.0, tk.END)
-        self.solution_text.insert(tk.END, "Initial state:\n")
-        self.solution_text.insert(tk.END, self._format_board(board))
-        self.solution_text.insert(tk.END, "\nSolving...\n")
-        self.root.update()
-
-        # Solve the puzzle / Решаем головоломку
-        solution = PuzzleSolver.solve(board, *self._get_dimensions())
-
-        if solution is None:
-            self.solution_text.insert(tk.END, "No solution found!\n")
+        response = self._worker.poll()
+        if response is None:
+            self._search_status.configure(text=f"Searching: {self._worker.elapsed:.1f} s")
+            self._poll_id = self.root.after(SEARCH_POLL_INTERVAL_MS, self._poll_search)
             return
+        self._finish_search(response)
 
-        self._display_solution_steps(board, solution)
+    def _stop_search(self) -> None:
+        if self._poll_id is not None:
+            self.root.after_cancel(self._poll_id)
+            self._poll_id = None
+        if self._worker is not None:
+            self._worker.close()
+            self._worker = None
+        self._search_board = None
+
+    def _finish_search(self, response: SearchResponse) -> None:
+        board = self._search_board
+        self._stop_search()
+        self._set_search_busy(False)
+        status, moves, detail = response
+        if status == "solved" and board is not None and moves is not None:
+            self._display_solution_steps(board, moves, detail)
+            self._search_status.configure(text="Solution found")
+        elif status == "unsolvable":
+            self._write_solution("This puzzle has no solution.\n")
+            self._search_status.configure(text="Unsolvable")
+        elif status == "limit":
+            self._write_solution(f"{detail} Solution not determined.\n")
+            self._search_status.configure(text="Search limit reached")
+        else:
+            self._write_solution(f"Search failed: {detail}\n")
+            self._search_status.configure(text="Search error")
+
+    def _cancel_search(self) -> None:
+        if self._worker is None:
+            return
+        self._stop_search()
+        self._set_search_busy(False)
+        self._write_solution("Search cancelled.\n")
+        self._search_status.configure(text="Cancelled")
+
+    def _close(self) -> None:
+        self._stop_search()
+        if hasattr(self, "_progress") and self._progress.winfo_exists():
+            self._progress.stop()
+        self.root.destroy()
 
     def _display_solution_steps(self, initial_board: List[List[int]],
-                               solution: List[str]) -> None:
-        """Display the solution steps with optional intermediate states."""
-        """Отображает шаги решения с опциональными промежуточными состояниями."""
-        self.solution_text.delete(1.0, tk.END)
-        self.solution_text.insert(tk.END,
-                                f"Solution found in {len(solution)} moves:\n\n")
-
-        current_state = PuzzleState(initial_board)
-        step_num = 1
-
-        for move in solution:
-            self.solution_text.insert(tk.END, f"{step_num:2d}. Move: {move}\n")
-
-            # Apply the move / Применяем ход
-            neighbors = PuzzleSolver.get_neighbors(
-                current_state, *self._get_dimensions()
-            )
-            for neighbor in neighbors:
-                if neighbor.move == move:
-                    current_state = neighbor
-                    break
-
-            # Show intermediate state if requested / Показываем промежуточное состояние если запрошено
-            if self.show_intermediate.get():
-                self.solution_text.insert(tk.END, "State after move:\n")
-                self.solution_text.insert(tk.END, self._format_board(current_state.board))
-                self.solution_text.insert(tk.END, "\n")
-            else:
-                self.solution_text.insert(tk.END, "\n")
-
-            step_num += 1
-
-        # Always show final state / Всегда показываем финальное состояние
-        if not self.show_intermediate.get():
-            self.solution_text.insert(tk.END, "Final state:\n")
-            self.solution_text.insert(tk.END, self._format_board(current_state.board))
+                                solution: List[str], detail: str = "") -> None:
+        """Display solution steps, batching text insertion for large boards."""
+        lines = [f"Solution found in {len(solution)} moves:\n"]
+        if detail:
+            lines.append(detail + "\n")
+        lines.append("\n")
+        board = [row[:] for row in initial_board]
+        rows, cols = self._get_dimensions()
+        empty_row, empty_col = PuzzleSolver._find_empty_tile(board, rows, cols)
+        show_intermediate = self.show_intermediate.get()
+        for step_num, move in enumerate(solution, 1):
+            dr, dc = DIRECTIONS[move]
+            nr, nc = empty_row + dr, empty_col + dc
+            board[empty_row][empty_col], board[nr][nc] = board[nr][nc], EMPTY_TILE
+            empty_row, empty_col = nr, nc
+            lines.append(f"{step_num:2d}. Move: {move}\n")
+            if show_intermediate:
+                lines.extend(["State after move:\n", self._format_board(board)])
+            lines.append("\n")
+        if not show_intermediate:
+            lines.extend(["Final state:\n", self._format_board(board)])
+        self._write_solution("".join(lines), clear=True)
 
     @staticmethod
     def _format_board(board: List[List[int]]) -> str:

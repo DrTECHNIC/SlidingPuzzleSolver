@@ -26,3 +26,12 @@ EMPTY_TILE = 0  # Value representing empty tile / Значение, предст
 
 # Generator settings / Настройки генератора
 DEFAULT_RANDOM_MOVES = 100  # Number of random moves for puzzle generation / Количество случайных ходов для генерации головоломки
+
+# Search limits / Ограничения поиска
+SEARCH_TIMEOUT_SECONDS = 30.0
+MAX_EXPANDED_STATES = 75000
+MAX_ENQUEUED_STATES = 100000
+SEARCH_POLL_INTERVAL_MS = 50
+
+# Use exact search on small boards / Точный поиск на малых полях
+MAX_OPTIMAL_TILES = 9
