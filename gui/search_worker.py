@@ -3,29 +3,21 @@
 import multiprocessing as mp
 from multiprocessing.connection import Connection
 from time import monotonic
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
-from solver.puzzle_solver import PuzzleSolver, SearchLimitExceeded
-from solver.constructive_solver import ConstructiveSolver
-from utils.constants import SEARCH_TIMEOUT_SECONDS, MAX_OPTIMAL_TILES
-
-SearchResponse = Tuple[str, Optional[List[str]], str]
+from solver.search import solve_puzzle
+from solver.search_result import SearchResponse, SearchStatus
+from utils.constants import SEARCH_TIMEOUT_SECONDS
 
 
 def _search(sender: Connection, board: List[List[int]], rows: int, cols: int,
             timeout: float, max_expanded: int, max_enqueued: int) -> None:
     try:
         try:
-            constructive = rows * cols > MAX_OPTIMAL_TILES
-            solver = ConstructiveSolver if constructive else PuzzleSolver
-            moves = solver.solve(board, rows, cols, timeout=timeout,
-                                 max_expanded=max_expanded, max_enqueued=max_enqueued)
-            detail = "Constructive solution; optimality not guaranteed." if constructive else ""
-            response = ("unsolvable", None, "") if moves is None else ("solved", moves, detail)
-        except SearchLimitExceeded as exc:
-            response = ("limit", None, str(exc))
+            response = solve_puzzle(board, rows, cols, timeout=timeout,
+                                    max_expanded=max_expanded, max_enqueued=max_enqueued)
         except Exception as exc:
-            response = ("error", None, f"{type(exc).__name__}: {exc}")
+            response = SearchResponse(SearchStatus.ERROR, detail=f"{type(exc).__name__}: {exc}")
         sender.send(response)
     finally:
         sender.close()
@@ -66,9 +58,9 @@ class SearchWorker:
             if self._receiver.poll():
                 return self._receiver.recv()
         except (EOFError, OSError):
-            return ("error", None, "Search process ended without a result.")
+            return SearchResponse(SearchStatus.ERROR, detail="Search process ended without a result.")
         if self.elapsed >= self._timeout:
-            return ("limit", None, "Search time limit reached.")
+            return SearchResponse(SearchStatus.LIMIT, detail="Search time limit reached.")
         if not self._process.is_alive():
             # Recheck the pipe after exit: a response may have arrived since poll().
             try:
@@ -76,7 +68,7 @@ class SearchWorker:
                     return self._receiver.recv()
             except (EOFError, OSError):
                 pass
-            return ("error", None, "Search process ended without a result.")
+            return SearchResponse(SearchStatus.ERROR, detail="Search process ended without a result.")
         return None
 
     def close(self) -> None:

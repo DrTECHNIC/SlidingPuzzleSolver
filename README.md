@@ -48,6 +48,9 @@ python main.py
 SlidingPuzzleSolver/
 ├── main.py                 # Точка входа приложения
 ├── solver/                 # Модуль алгоритмов решения
+│   ├── board.py            # Общие операции над полем
+│   ├── search.py           # Выбор алгоритма
+│   ├── search_result.py    # Результаты и ограничения поиска
 │   ├── puzzle_state.py     # Представление состояния головоломки
 │   ├── puzzle_solver.py    # Реализация алгоритма A*
 │   ├── constructive_solver.py # Конструктивный поиск
@@ -71,10 +74,12 @@ SlidingPuzzleSolver/
 При превышении лимита приложение сообщает, что решение не установлено; это не
 означает, что головоломка нерешаема.
 
+Поисковые состояния A* представлены одномерными неизменяемыми кортежами. Генератор, алгоритмы и вывод решения используют общую таблицу допустимых ходов. Матрицы сохраняются на границе пользовательского интерфейса.
+
 Запуск тестов из корневого каталога:
 
 ```bash
-python -m unittest tests.test_solver tests.test_search_worker tests.test_gui_search tests.test_constructive_solver -v
+python -m unittest tests.test_solver tests.test_search_worker tests.test_gui_search tests.test_constructive_solver tests.test_board -v
 ```
 
 Тесты GUI требуют доступного дисплея Tkinter. При его отсутствии они пропускаются.

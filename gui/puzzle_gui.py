@@ -8,15 +8,16 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from typing import List, Optional, Tuple
 
-from solver.puzzle_solver import PuzzleSolver
+from solver.board import flatten, to_matrix, neighbor_table, apply_move
+from solver.search_result import SearchResponse, SearchStatus
 from solver.board_validator import BoardValidator
 from solver.puzzle_generator import PuzzleGenerator
-from .search_worker import SearchWorker, SearchResponse
+from .search_worker import SearchWorker
 from utils.constants import (APP_TITLE, MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT,
                              EMPTY_TILE, DEFAULT_RANDOM_MOVES, MIN_PUZZLE_SIZE,
                              MAX_PUZZLE_SIZE, SEARCH_TIMEOUT_SECONDS,
                              MAX_EXPANDED_STATES, MAX_ENQUEUED_STATES,
-                             SEARCH_POLL_INTERVAL_MS, DIRECTIONS)
+                             SEARCH_POLL_INTERVAL_MS)
 
 
 class PuzzleGUI:
@@ -373,27 +374,26 @@ class PuzzleGUI:
         board = self._search_board
         self._stop_search()
         self._set_search_busy(False)
-        status, moves, detail = response
-        if status == "solved" and board is not None and moves is not None:
-            self._display_solution_steps(board, moves, detail)
+        if response.status == SearchStatus.SOLVED and board is not None and response.moves is not None:
+            self._display_solution_steps(board, response.moves, response.detail)
             self._search_status.configure(text="Solution found")
-        elif status == "unsolvable":
+        elif response.status == SearchStatus.UNSOLVABLE:
             self._write_solution("This puzzle has no solution.\n")
             self._search_status.configure(text="Unsolvable")
-        elif status == "limit":
-            self._write_solution(f"{detail} Solution not determined.\n")
+        elif response.status == SearchStatus.LIMIT:
+            self._write_solution(f"{response.detail} Solution not determined.\n")
             self._search_status.configure(text="Search limit reached")
+        elif response.status == SearchStatus.CANCELLED:
+            self._write_solution("Search cancelled.\n")
+            self._search_status.configure(text="Cancelled")
         else:
-            self._write_solution(f"Search failed: {detail}\n")
+            self._write_solution(f"Search failed: {response.detail}\n")
             self._search_status.configure(text="Search error")
 
     def _cancel_search(self) -> None:
         if self._worker is None:
             return
-        self._stop_search()
-        self._set_search_busy(False)
-        self._write_solution("Search cancelled.\n")
-        self._search_status.configure(text="Cancelled")
+        self._finish_search(SearchResponse(SearchStatus.CANCELLED))
 
     def _close(self) -> None:
         self._stop_search()
@@ -408,21 +408,19 @@ class PuzzleGUI:
         if detail:
             lines.append(detail + "\n")
         lines.append("\n")
-        board = [row[:] for row in initial_board]
+        tiles = flatten(initial_board)
         rows, cols = self._get_dimensions()
-        empty_row, empty_col = PuzzleSolver._find_empty_tile(board, rows, cols)
+        neighbors = neighbor_table(rows, cols)
+        blank = tiles.index(EMPTY_TILE)
         show_intermediate = self.show_intermediate.get()
         for step_num, move in enumerate(solution, 1):
-            dr, dc = DIRECTIONS[move]
-            nr, nc = empty_row + dr, empty_col + dc
-            board[empty_row][empty_col], board[nr][nc] = board[nr][nc], EMPTY_TILE
-            empty_row, empty_col = nr, nc
+            tiles, blank = apply_move(tiles, blank, move, neighbors)
             lines.append(f"{step_num:2d}. Move: {move}\n")
             if show_intermediate:
-                lines.extend(["State after move:\n", self._format_board(board)])
+                lines.extend(["State after move:\n", self._format_board(to_matrix(tiles, cols))])
             lines.append("\n")
         if not show_intermediate:
-            lines.extend(["Final state:\n", self._format_board(board)])
+            lines.extend(["Final state:\n", self._format_board(to_matrix(tiles, cols))])
         self._write_solution("".join(lines), clear=True)
 
     @staticmethod

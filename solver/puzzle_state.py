@@ -1,104 +1,51 @@
-"""
-Puzzle State representation for sliding puzzle.
+"""Puzzle state representation / Представление состояния головоломки."""
 
-Представление состояния головоломки "Пятнашки".
-"""
-
+from dataclasses import dataclass, field
 from typing import List, Optional
 
+from .board import Board, flatten, to_matrix
 
+
+@dataclass(frozen=True, eq=False, init=False)
 class PuzzleState:
-    """
-    Represents a state in the sliding puzzle game.
+    """Immutable board with optional path metadata.
 
-    Представляет состояние в игре "Пятнашки".
-
-    Attributes:
-        board (List[List[int]]): Current configuration of the puzzle
-                                 Текущая конфигурация головоломки
-        parent (PuzzleState): Previous state in the solution path
-                              Предыдущее состояние в пути решения
-        move (str): Move that led to this state from parent
-                    Ход, который привел к этому состоянию из родительского
-        depth (int): Number of moves from initial state
-                     Количество ходов от начального состояния
+    The board property returns a copy for callers using the matrix interface.
+    Equality and hashing depend only on the board and its dimensions.
     """
+
+    tiles: Board
+    rows: int
+    cols: int
+    parent: Optional['PuzzleState'] = field(repr=False)
+    move: str
+    depth: int
 
     def __init__(self, board: List[List[int]],
                  parent: Optional['PuzzleState'] = None,
                  move: str = "") -> None:
-        """
-        Initialize puzzle state.
+        rows = len(board)
+        cols = len(board[0]) if rows else 0
+        if not rows or not cols or any(len(row) != cols for row in board):
+            raise ValueError("Puzzle state must be a non-empty rectangular board")
+        object.__setattr__(self, 'tiles', flatten(board))
+        object.__setattr__(self, 'rows', rows)
+        object.__setattr__(self, 'cols', cols)
+        object.__setattr__(self, 'parent', parent)
+        object.__setattr__(self, 'move', move)
+        object.__setattr__(self, 'depth', parent.depth + 1 if parent is not None else 0)
 
-        Инициализирует состояние головоломки.
-
-        Args:
-            board: 2D list representing puzzle configuration
-                   Двумерный список, представляющий конфигурацию головоломки
-            parent: Parent state (None for initial state)
-                    Родительское состояние (None для начального состояния)
-            move: Move that created this state
-                  Ход, который создал это состояние
-        """
-        self.board = board
-        self.parent = parent
-        self.move = move
-        self.depth = parent.depth + 1 if parent else 0
+    @property
+    def board(self) -> List[List[int]]:
+        return to_matrix(self.tiles, self.cols)
 
     def __eq__(self, other: object) -> bool:
-        """
-        Check equality with another state.
-
-        Проверяет равенство с другим состоянием.
-
-        Args:
-            other: Other object to compare with
-                   Другой объект для сравнения
-
-        Returns:
-            True if boards are equal, False otherwise
-            True если доски равны, иначе False
-        """
         if not isinstance(other, PuzzleState):
             return NotImplemented
-        return self.board == other.board
-
-    def __lt__(self, other: 'PuzzleState') -> bool:
-        """
-        Less than comparison (required for heapq).
-
-        Сравнение "меньше чем" (требуется для heapq).
-
-        Args:
-            other: Other state to compare with
-                   Другое состояние для сравнения
-
-        Returns:
-            Always returns False since we don't need actual comparison
-            Всегда возвращает False, так как нам не нужно реальное сравнение
-        """
-        return False
+        return (self.rows, self.cols, self.tiles) == (other.rows, other.cols, other.tiles)
 
     def __hash__(self) -> int:
-        """
-        Generate hash for the state.
-
-        Генерирует хэш для состояния.
-
-        Returns:
-            Hash value based on board string representation
-            Хэш-значение на основе строкового представления доски
-        """
-        return hash(str(self.board))
+        return hash((self.rows, self.cols, self.tiles))
 
     def __str__(self) -> str:
-        """
-        String representation of the puzzle state.
-
-        Строковое представление состояния головоломки.
-
-        Returns:
-            Formatted string of the board
-            Форматированная строка доски
-        """
-        return '\n'.join([' '.join(map(str, row)) for row in self.board])
+        return '\n'.join(' '.join(map(str, row)) for row in self.board)

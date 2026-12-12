@@ -2,13 +2,13 @@
 
 import heapq
 from itertools import count
-from math import isfinite
 from time import monotonic
 from typing import List, Optional
 
 from .board_validator import BoardValidator
-from .puzzle_solver import SearchLimitExceeded
-from utils.constants import DIRECTIONS, SEARCH_TIMEOUT_SECONDS, MAX_EXPANDED_STATES, MAX_ENQUEUED_STATES
+from .board import flatten, goal_tiles, neighbor_table
+from .search_result import SearchLimitExceeded, validate_limits
+from utils.constants import SEARCH_TIMEOUT_SECONDS, MAX_EXPANDED_STATES, MAX_ENQUEUED_STATES
 
 
 class ConstructiveSolver:
@@ -20,24 +20,16 @@ class ConstructiveSolver:
               max_expanded: int = MAX_EXPANDED_STATES,
               max_enqueued: int = MAX_ENQUEUED_STATES) -> Optional[List[str]]:
         """Limits on states apply separately to each tile-placement search."""
-        if (type(timeout) not in (int, float) or timeout <= 0 or not isfinite(timeout) or
-                type(max_expanded) is not int or max_expanded < 1 or
-                type(max_enqueued) is not int or max_enqueued < 1):
-            raise ValueError("Invalid search limits")
+        validate_limits(timeout, max_expanded, max_enqueued)
         deadline = monotonic() + timeout
         if not BoardValidator.is_solvable(board, rows, cols):
             return None
-        tiles = [tile for row in board for tile in row]
-        goal = list(range(1, rows * cols)) + [0]
+        tiles = list(flatten(board))
+        goal = list(goal_tiles(rows, cols))
         positions = [0] * len(tiles)
         for i, tile in enumerate(tiles):
             positions[tile] = i
-        neighbors = []
-        for i in range(len(tiles)):
-            r, c = divmod(i, cols)
-            neighbors.append([(move, (r + dr) * cols + c + dc)
-                              for move, (dr, dc) in DIRECTIONS.items()
-                              if 0 <= r + dr < rows and 0 <= c + dc < cols])
+        neighbors = neighbor_table(rows, cols)
         distances = [[abs(i // cols - j // cols) + abs(i % cols - j % cols)
                       for j in range(len(tiles))] for i in range(len(tiles))]
         locked = set()

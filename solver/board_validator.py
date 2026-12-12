@@ -5,6 +5,7 @@ Board validation utilities for sliding puzzle.
 """
 
 from typing import List, Set
+from .board import flatten
 from utils.constants import EMPTY_TILE, MIN_PUZZLE_SIZE, MAX_PUZZLE_SIZE
 
 
@@ -93,7 +94,7 @@ class BoardValidator:
     def is_solvable(board: List[List[int]], rows: int, cols: int) -> bool:
         """Check reachability of the standard goal with the blank at bottom right."""
         BoardValidator.validate_board(board, rows, cols)
-        tiles = [tile for row in board for tile in row]
+        tiles = flatten(board)
         numbered_tiles = [tile for tile in tiles if tile != EMPTY_TILE]
         inversions = sum(left > right for i, left in enumerate(numbered_tiles)
                          for right in numbered_tiles[i + 1:])
