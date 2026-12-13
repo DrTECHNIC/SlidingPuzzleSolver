@@ -2,29 +2,32 @@
 """
 Main entry point for the Sliding Puzzle Solver application.
 
-Главная точка входа для приложения решения головоломки "Пятнашки".
+Главная точка входа приложения для решения головоломки «Пятнашки».
 """
 
+import sys
 import tkinter as tk
 from gui.puzzle_gui import PuzzleGUI
 
 
-def main() -> None:
-    """
-    Initialize and run the application.
-
-    Инициализирует и запускает приложение.
-    """
+def main() -> int:
+    """Initialize and run the application, returning the exit status."""
     try:
         root = tk.Tk()
-        app = PuzzleGUI(root)
-        root.mainloop()
-    except Exception as e:
-        # Fallback error handling if GUI fails to initialize
-        # Резервная обработка ошибок, если GUI не может инициализироваться
-        print(f"Failed to start application: {e}")
-        input("Press Enter to exit...")
+    except tk.TclError as exc:
+        print(f"Failed to start application: {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        PuzzleGUI(root)
+    except tk.TclError as exc:
+        root.destroy()
+        print(f"Failed to initialize interface: {exc}", file=sys.stderr)
+        return 1
+
+    root.mainloop()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
