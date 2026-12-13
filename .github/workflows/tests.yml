@@ -37,9 +37,21 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install Tk and virtual display
         if: runner.os == 'Linux'
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends tk xvfb xauth
+          if command -v Xvfb >/dev/null && command -v xvfb-run >/dev/null && command -v xauth >/dev/null &&
+             xvfb-run -a python -c "import tkinter as tk; root = tk.Tk(); root.destroy()"; then
+            exit 0
+          fi
+          # Ubuntu 24.04 uses deb822 sources; Ubuntu 22.04 uses sources.list.
+          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+            ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          else
+            ubuntu_sources=/etc/apt/sources.list
+          fi
+          apt_options=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_options[@]}" update
+          sudo apt-get "${apt_options[@]}" install -y --no-install-recommends tk xvfb xauth
       - name: Run tests including Tkinter (Linux)
         if: runner.os == 'Linux'
         run: |
